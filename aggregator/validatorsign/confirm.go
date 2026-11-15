@@ -36,7 +36,9 @@ import (
 )
 
 const (
-	confirmTimeout = 30 * time.Second
+	// A settlement can cover several hundred batches. The validator reads each
+	// one from L2, and that node serves only a few batches per second.
+	confirmTimeout = 5 * time.Minute
 	maxResponse    = 1 << 20
 )
 
