@@ -45,7 +45,9 @@ GasOffset = 80000
 WaitPeriodPurgeTxFile = "15m"
 MaxPendingTx = 1
 MaxBatchesForL1 = 300
-BlockFinality = "LatestBlock"
+# SafeBlock: sequenceBatches reads the L1 info index at this tag.
+# LatestBlock can pick a leaf from a block that later reorgs.
+BlockFinality = "SafeBlock"
 RPCURL = "http://host.docker.internal:8545"          # L2 RPC (cdk-erigon)
 GetBatchWaitInterval = "2s"
 
@@ -146,8 +148,10 @@ DataSource = "file:/app/data/aggregator_sync_db.sqlite"
 SyncInterval = "2s"
 SyncChunkSize = 5000
 GenesisBlockNumber = 756948
-SyncUpToBlock = "latest"
-BlockFinality = "latest"
+# safe: an L1 reorg of a non-safe block halts the aggregator.
+# Use "latest" only on a dev chain that does not serve the safe tag.
+SyncUpToBlock = "safe"
+BlockFinality = "safe"
 # Catch-up only. Set back to false after lastVerifiedBatch meets the virtual batch.
 OverrideStorageCheck = true
 
@@ -191,7 +195,8 @@ GlobalExitRootAddr = "0x00886beAdB0f734ee34763A62d1e05beddaBF27F"
 RollupManagerAddr = "0x301C9c352800047FF669327a20c01C4179715139"
 URLRPCL1 = "http://host.docker.internal:1545"
 SyncBlockChunkSize = 100
-BlockFinality = "LatestBlock"
+# SafeBlock: do not append L1 info / GER leaves from blocks that can reorg.
+BlockFinality = "SafeBlock"
 WaitForNewBlocksPeriod = "1s"
 InitialBlock = 756948
 RetryAfterErrorPeriod = "10s"
