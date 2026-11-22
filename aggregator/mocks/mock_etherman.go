@@ -315,6 +315,69 @@ func (_c *EthermanMock_GetRollupId_Call) RunAndReturn(run func() uint32) *Etherm
 	return _c
 }
 
+// GetQdayVerifyData provides a mock function with given fields: ctx, caller, initNumBatch, finalNewBatch, newLocalExitRoot, newStateRoot
+func (_m *EthermanMock) GetQdayVerifyData(ctx context.Context, caller common.Address, initNumBatch uint64, finalNewBatch uint64, newLocalExitRoot common.Hash, newStateRoot common.Hash) ([]byte, error) {
+	ret := _m.Called(ctx, caller, initNumBatch, finalNewBatch, newLocalExitRoot, newStateRoot)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetQdayVerifyData")
+	}
+
+	var r0 []byte
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, common.Address, uint64, uint64, common.Hash, common.Hash) ([]byte, error)); ok {
+		return rf(ctx, caller, initNumBatch, finalNewBatch, newLocalExitRoot, newStateRoot)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, common.Address, uint64, uint64, common.Hash, common.Hash) []byte); ok {
+		r0 = rf(ctx, caller, initNumBatch, finalNewBatch, newLocalExitRoot, newStateRoot)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]byte)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, common.Address, uint64, uint64, common.Hash, common.Hash) error); ok {
+		r1 = rf(ctx, caller, initNumBatch, finalNewBatch, newLocalExitRoot, newStateRoot)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// EthermanMock_GetQdayVerifyData_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetQdayVerifyData'
+type EthermanMock_GetQdayVerifyData_Call struct {
+	*mock.Call
+}
+
+// GetQdayVerifyData is a helper method to define mock.On call
+//   - ctx context.Context
+//   - caller common.Address
+//   - initNumBatch uint64
+//   - finalNewBatch uint64
+//   - newLocalExitRoot common.Hash
+//   - newStateRoot common.Hash
+func (_e *EthermanMock_Expecter) GetQdayVerifyData(ctx interface{}, caller interface{}, initNumBatch interface{}, finalNewBatch interface{}, newLocalExitRoot interface{}, newStateRoot interface{}) *EthermanMock_GetQdayVerifyData_Call {
+	return &EthermanMock_GetQdayVerifyData_Call{Call: _e.mock.On("GetQdayVerifyData", ctx, caller, initNumBatch, finalNewBatch, newLocalExitRoot, newStateRoot)}
+}
+
+func (_c *EthermanMock_GetQdayVerifyData_Call) Run(run func(ctx context.Context, caller common.Address, initNumBatch uint64, finalNewBatch uint64, newLocalExitRoot common.Hash, newStateRoot common.Hash)) *EthermanMock_GetQdayVerifyData_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(common.Address), args[2].(uint64), args[3].(uint64), args[4].(common.Hash), args[5].(common.Hash))
+	})
+	return _c
+}
+
+func (_c *EthermanMock_GetQdayVerifyData_Call) Return(_a0 []byte, _a1 error) *EthermanMock_GetQdayVerifyData_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *EthermanMock_GetQdayVerifyData_Call) RunAndReturn(run func(context.Context, common.Address, uint64, uint64, common.Hash, common.Hash) ([]byte, error)) *EthermanMock_GetQdayVerifyData_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // HeaderByNumber provides a mock function with given fields: ctx, number
 func (_m *EthermanMock) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
 	ret := _m.Called(ctx, number)

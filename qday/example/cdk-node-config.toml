@@ -93,9 +93,11 @@ UseFullWitness = false
 DBPath = "/app/data/aggregator.sqlite"
 SettlementBackend = "l1"                   # "l1" | "agglayer"
 # Non-empty with SettlementBackend "l1": skip the ZK prover. Synced L1 batches
-# are signed by these HTTP validators. The returned signer must equal
-# ValidatorAddress. Signatures go in the existing verifyBatchesTrustedAggregator
-# proof argument.
+# are confirmed by these HTTP validators. The returned signer must equal
+# ValidatorAddress. After two thirds of the validators accept, rounded up,
+# SenderAddress signs the QdayVerifier proof submitted to
+# verifyBatchesTrustedAggregator.
+# SenderAddress must be the trusted aggregator configured in QdayVerifier.
 # The bundled validator runs as the "validator" compose service. Its key is
 # injected via VALIDATOR_PRIVATE_KEY in .env; the address below is the
 # Hardhat test key #2 bundled with this example. Replace both for production.

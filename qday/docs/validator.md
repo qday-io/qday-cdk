@@ -4,7 +4,7 @@ When `[Aggregator].SettlementBackend` is `"l1"` and `[Aggregator].Validators` is
 
 A validator is a separate HTTP service. It holds one secp256k1 key, checks the batch on its own, and returns a signature. The address of that key is `ValidatorAddress` in the aggregator config. The aggregator accepts the response only when the returned `signer` is that address and the signature recovers to it.
 
-Settlement needs at least `(len(Validators)+1)/2` signatures. They are packed into the existing `proof` argument (`bytes32[24]`): one word for the count, then four words per signature (`signer`, `r`, `s`, `v`). That argument holds at most five signatures.
+Settlement needs at least two thirds of the configured validators, rounded up. One refusal does not stop the other requests. Signatures that fall short of that threshold stay off-chain and the round is retried. The L1 call is still `verifyBatchesTrustedAggregator`. Its `proof` argument is a `QdayVerifier` attestation signed by `SenderAddress`, the trusted aggregator address deployed into `QdayVerifier`.
 
 ```toml
 Validators = [
@@ -23,7 +23,7 @@ The aggregator POSTs to `URL` exactly as configured. There is no extra path.
 | Key custody | Keep the signing key local. `signer` is the address of that key |
 | Independent checks | Re-read L1 and L2 and refuse when the payload does not match |
 | Sign the digest | Ethereum personal-sign of the six settlement fields, in the order below |
-| Refuse safely | Non-200, or a body the aggregator cannot decode, fails the whole round |
+| Refuse safely | Non-200, or a body the aggregator cannot decode, does not count toward the two-thirds threshold |
 | Replay control | Do not sign a range that is already verified or that overlaps a signature still in flight |
 
 The aggregator retries a failed round after `VerifyProofInterval` (example config: `10s`). It does not stop after a fixed number of attempts.
@@ -34,7 +34,7 @@ The aggregator retries a failed round after `VerifyProofInterval` (example confi
 
 Request headers: `Content-Type: application/json`.
 
-The aggregator waits 30 seconds and reads at most 1 MiB of the body. A status other than `200` fails the round. The body of a failure is only logged.
+The aggregator waits 5 minutes and reads at most 1 MiB of the body. A status other than `200` does not count as a confirmation. The round fails when accepted signatures are below two thirds of the configured validators, rounded up.
 
 ### Request
 
@@ -139,9 +139,22 @@ These are not called by the aggregator. Run them so the service can be operated.
 | Logs | Log each accept and each refusal with `rollupId`, `initNumBatch`, `finalNewBatch`, and the reason. Do not log the private key |
 | Config | `URL` this process serves, the public `ValidatorAddress`, L1 RPC, L2 RPC, and the rollup id it will sign for |
 
-## What the aggregator does with the signature
+## What the aggregator submits
 
-After every configured validator returns a matching signature, the aggregator calls the unchanged L1 function:
+After the accepted signatures reach two thirds of the configured validators, rounded up, the aggregator reads the 212-byte `verifyData` that `PolygonRollupManager` hashes inside `verifyBatchesTrustedAggregator`. `msg.sender` in that payload is `SenderAddress`. The rollup manager fills the accumulated input hashes, chain id, and fork id from its own storage.
+
+The aggregator then signs `keccak256(verifyData || bytes32(1))` with the Ethereum personal-sign prefix, using the key for `SenderAddress`. That address is `QdayVerifier.aggregator`.
+
+The `proof` argument (`bytes32[24]`) is:
+
+| Words | Contents |
+|-------|----------|
+| `[0..5]` and the high 20 bytes of `[6]` | `verifyData` (212 bytes). The low 12 bytes of `[6]` are zero |
+| `[7]` | `1` |
+| `[8]`, `[9]`, `[10]` | ECDSA `r`, `s`, `v` (`27` or `28`) |
+| `[11..23]` | zero |
+
+The call itself is unchanged:
 
 ```text
 verifyBatchesTrustedAggregator(
@@ -152,8 +165,8 @@ verifyBatchesTrustedAggregator(
   newLocalExitRoot,
   newStateRoot,
   beneficiary,          // Aggregator SenderAddress
-  proof                 // bytes32[24], packed signatures
+  proof                 // QdayVerifier attestation
 )
 ```
 
-`accInputHash` is not a separate argument of that function. It is covered only by the signature.
+`PolygonRollupManager` rebuilds `verifyData` from contract state and `msg.sender`, then `QdayVerifier.verifyProof` checks that the public input matches and that the signature is from the configured aggregator.

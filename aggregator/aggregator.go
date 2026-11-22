@@ -84,7 +84,9 @@ type Aggregator struct {
 	exit context.CancelFunc
 
 	sequencerPrivateKey *ecdsa.PrivateKey
-	aggLayerClient      agglayer.AgglayerClientInterface
+	// aggregatorKey signs the QdayVerifier proof. Its address is SenderAddress.
+	aggregatorKey  *ecdsa.PrivateKey
+	aggLayerClient agglayer.AgglayerClientInterface
 
 	rpcClient RPCInterface
 
@@ -171,7 +173,9 @@ func New(
 		a.ctx, a.exit = context.WithCancel(a.ctx)
 	}
 
-	a.configureValidatorSettlement()
+	if err := a.configureValidatorSettlement(); err != nil {
+		return nil, err
+	}
 
 	// Set function to handle events on L1
 	if !cfg.SyncModeOnlyEnabled {
@@ -321,7 +325,7 @@ func (a *Aggregator) Start() error {
 	}()
 
 	if a.cfg.ValidatorSettlementEnabled() {
-		a.logger.Info("ZK prover disabled; settling L1-synced batches with validator signatures")
+		a.logger.Info("ZK prover disabled; settling L1-synced batches with a QdayVerifier attestation")
 		go a.ethTxManager.Start()
 		go a.settleSyncedBatchesWithValidators()
 	} else if !a.cfg.SyncModeOnlyEnabled {

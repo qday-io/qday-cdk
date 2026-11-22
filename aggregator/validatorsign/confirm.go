@@ -14,14 +14,16 @@
 //	bytes32 accInputHash,
 //
 // )) wrapped as an Ethereum signed message
-// ("\x19Ethereum Signed Message:\n32" || digest). The signatures are then packed
-// into the existing verifyBatchesTrustedAggregator proof argument (bytes32[24]).
+// ("\x19Ethereum Signed Message:\n32" || digest). A confirmation authorizes the
+// round. The L1 proof is a separate QdayVerifier attestation signed by the
+// trusted aggregator and passed to verifyBatchesTrustedAggregator.
 package validatorsign
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -69,9 +71,19 @@ type Endpoint struct {
 	Address common.Address
 }
 
-// Confirmer collects a signature from every validator.
+// Confirmer collects validator signatures for one batch range.
 type Confirmer interface {
 	Confirm(ctx context.Context, validators []Endpoint, req Request) ([]Confirmation, error)
+}
+
+// Quorum is the minimum number of confirmations for a validator set.
+// The threshold is two thirds of the set, rounded up.
+func Quorum(validators int) int {
+	if validators <= 0 {
+		return 0
+	}
+
+	return (2*validators + 2) / 3
 }
 
 // Client confirms batches over HTTP.
@@ -88,8 +100,10 @@ func NewClient(httpClient *http.Client) *Client {
 	return &Client{httpClient: httpClient}
 }
 
-// Confirm POSTs req to every validator. The recovered signer must equal both the
-// response signer and the configured ValidatorAddress.
+// Confirm POSTs req to every validator. A response is kept when the recovered
+// signer equals both the response signer and the configured ValidatorAddress.
+// One refusal does not stop the other requests. The returned set is usable
+// only when it reaches Quorum; otherwise Confirm returns an error.
 func (c *Client) Confirm(ctx context.Context, validators []Endpoint, req Request) ([]Confirmation, error) {
 	if len(validators) == 0 {
 		return nil, fmt.Errorf("no validators configured")
@@ -101,12 +115,27 @@ func (c *Client) Confirm(ctx context.Context, validators []Endpoint, req Request
 	}
 
 	confirmations := make([]Confirmation, 0, len(validators))
+	failures := make([]error, 0)
 	for _, validator := range validators {
-		confirmation, err := c.confirmOne(ctx, validator, body, req)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		confirmation, err := c.confirmOne(ctx, validator, body, req)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
 		confirmations = append(confirmations, confirmation)
+	}
+
+	need := Quorum(len(validators))
+	if len(confirmations) < need {
+		err := fmt.Errorf("validator confirmations %d are below the 2/3 threshold %d", len(confirmations), need)
+		if joined := errors.Join(failures...); joined != nil {
+			err = fmt.Errorf("%w: %w", err, joined)
+		}
+
+		return confirmations, err
 	}
 
 	return confirmations, nil

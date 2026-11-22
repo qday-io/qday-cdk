@@ -27,8 +27,9 @@ docker compose -f qday/example/docker-compose.yml logs -f
 The aggregator runs with `SettlementBackend = "l1"` and a non-empty `Validators`
 list, so the ZK prover is never started. Before calling
 `verifyBatchesTrustedAggregator` on L1, the aggregator asks the validator to
-sign the synced batch range. The validator independently re-checks the range
-against its own L1/L2 endpoints and only signs when everything matches.
+confirm the synced batch range. The validator independently re-checks the range
+against its own L1/L2 endpoints and only signs when everything matches. The
+proof submitted on L1 is then signed by `SenderAddress` for `QdayVerifier`.
 
 The bundled validator signs with the Hardhat test key #2
 (`0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`), injected via

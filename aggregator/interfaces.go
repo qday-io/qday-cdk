@@ -42,6 +42,12 @@ type Etherman interface {
 	BuildTrustedVerifyBatchesTxData(
 		lastVerifiedBatch, newVerifiedBatch uint64, inputs *ethmanTypes.FinalProofInputs, beneficiary common.Address,
 	) (to *common.Address, data []byte, err error)
+	// GetQdayVerifyData returns the 212-byte payload PolygonRollupManager hashes
+	// inside verifyBatchesTrustedAggregator. caller is the transaction sender.
+	GetQdayVerifyData(
+		ctx context.Context, caller common.Address, initNumBatch, finalNewBatch uint64,
+		newLocalExitRoot, newStateRoot common.Hash,
+	) ([]byte, error)
 	GetLatestBlockHeader(ctx context.Context) (*ethtypes.Header, error)
 	GetBatchAccInputHash(ctx context.Context, batchNumber uint64) (common.Hash, error)
 	HeaderByNumber(ctx context.Context, number *big.Int) (*ethtypes.Header, error)

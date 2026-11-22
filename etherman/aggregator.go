@@ -66,6 +66,55 @@ func (etherMan *Client) BuildTrustedVerifyBatchesTxData(
 	return tx.To(), tx.Data(), nil
 }
 
+// qdayVerifyDataLen is the abi.encodePacked payload built by
+// PolygonRollupManager._getInputSnarkBytes.
+const qdayVerifyDataLen = 212
+
+// GetQdayVerifyData returns the 212-byte verifyData that verifyBatchesTrustedAggregator
+// hashes before calling QdayVerifier. caller is the account that will send that
+// transaction, because the rollup manager packs msg.sender into the payload.
+// oldStateRoot is the root stored for initNumBatch. The accumulated input hashes,
+// chain id, and fork id are read from the rollup manager.
+func (etherMan *Client) GetQdayVerifyData(
+	ctx context.Context,
+	caller common.Address,
+	initNumBatch, finalNewBatch uint64,
+	newLocalExitRoot, newStateRoot common.Hash,
+) ([]byte, error) {
+	call := &bind.CallOpts{Pending: false, Context: ctx}
+	oldStateRoot, err := etherMan.Contracts.Banana.RollupManager.GetRollupBatchNumToStateRoot(
+		call, etherMan.RollupID, initNumBatch,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get state root for batch %d: %w", initNumBatch, err)
+	}
+	if oldStateRoot == [32]byte{} {
+		return nil, fmt.Errorf("state root for batch %d is empty", initNumBatch)
+	}
+
+	data, err := etherMan.Contracts.Banana.RollupManager.GetInputSnarkBytes(
+		&bind.CallOpts{Pending: false, Context: ctx, From: caller},
+		etherMan.RollupID,
+		initNumBatch,
+		finalNewBatch,
+		[32]byte(newLocalExitRoot),
+		oldStateRoot,
+		[32]byte(newStateRoot),
+	)
+	if err != nil {
+		if parsedErr, ok := TryParseError(err); ok {
+			err = parsedErr
+		}
+
+		return nil, fmt.Errorf("get input snark bytes: %w", err)
+	}
+	if len(data) != qdayVerifyDataLen {
+		return nil, fmt.Errorf("verify data length %d, want %d", len(data), qdayVerifyDataLen)
+	}
+
+	return data, nil
+}
+
 // GetBatchAccInputHash gets the batch accumulated input hash from the ethereum
 func (etherMan *Client) GetBatchAccInputHash(ctx context.Context, batchNumber uint64) (common.Hash, error) {
 	rollupData, err := etherMan.Contracts.Banana.RollupManager.GetRollupSequencedBatches(

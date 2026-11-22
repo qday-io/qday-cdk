@@ -130,8 +130,9 @@ type Config struct {
 	// Validators confirm an L1-synced batch before it is settled.
 	// When SettlementBackend is "l1" and this list is not empty, the aggregator does not
 	// use the ZK prover. Each entry has a URL and the address that must sign.
-	// The returned signer must equal ValidatorAddress. Signatures are packed into the
-	// existing verifyBatchesTrustedAggregator proof argument.
+	// The returned signer must equal ValidatorAddress. Settlement continues when
+	// accepted signatures reach two thirds of this list, rounded up. SenderAddress
+	// then signs the QdayVerifier proof submitted to verifyBatchesTrustedAggregator.
 	Validators []Validator `mapstructure:"Validators"`
 
 	// BatchesPerSettlement is the first window of batches to search, counting

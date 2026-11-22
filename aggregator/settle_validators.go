@@ -2,27 +2,41 @@ package aggregator
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	ethmanTypes "github.com/0xPolygon/cdk/aggregator/ethmantypes"
 	"github.com/0xPolygon/cdk/aggregator/prover"
 	"github.com/0xPolygon/cdk/aggregator/validatorsign"
+	cdkcommon "github.com/0xPolygon/cdk/common"
+	"github.com/0xPolygon/cdk/config/types"
 	rpctypes "github.com/0xPolygon/cdk/rpc/types"
 	ethtxtypes "github.com/0xPolygon/zkevm-ethtx-manager/types"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 )
 
-// configureValidatorSettlement installs the HTTP confirmer used when Validators is set.
-// It runs only when SettlementBackend is "l1" and Validators is non-empty.
-// That path does not start the ZK prover.
-func (a *Aggregator) configureValidatorSettlement() {
+// configureValidatorSettlement installs the HTTP confirmer and the key that
+// signs the QdayVerifier proof. It runs only when SettlementBackend is "l1"
+// and Validators is non-empty. That path does not start the ZK prover.
+// The key's address must be SenderAddress, which is the trusted aggregator
+// deployed into QdayVerifier and the account that sends verifyBatchesTrustedAggregator.
+func (a *Aggregator) configureValidatorSettlement() error {
 	if !a.cfg.ValidatorSettlementEnabled() {
-		return
+		return nil
 	}
+	key, err := senderKey(a.cfg)
+	if err != nil {
+		return fmt.Errorf("validator settlement signer: %w", err)
+	}
+	a.aggregatorKey = key
 	a.validatorConfirmer = validatorsign.NewClient(nil)
 	a.logger.Info("validator settlement enabled; ZK prover will not be used")
+
+	return nil
 }
 
 // settleSyncedBatchesWithValidators repeats settlement on a fixed interval.
@@ -43,7 +57,7 @@ func (a *Aggregator) settleSyncedBatchesWithValidators() {
 		}
 
 		// One round: choose a final batch inside the configured window, collect
-		// validator signatures, and submit the existing L1 function.
+		// validator confirmations, and submit verifyBatchesTrustedAggregator.
 		if err := a.settleNextSyncedRange(a.ctx); err != nil {
 			a.logger.Errorf("failed to settle L1-synced batches with validator signatures: %v", err)
 		}
@@ -69,10 +83,12 @@ func (a *Aggregator) settleNextSyncedRange(ctx context.Context) error {
 		return fmt.Errorf("validator confirmer is not configured")
 	}
 
-	// 2. POST each validator URL in order. The returned signer must equal that
-	//    validator's ValidatorAddress. Any failure fails the round; the loop retries
-	//    after the interval. The signature covers rollupId, the batch range,
-	//    localExitRoot, stateRoot, and accInputHash.
+	// 2. POST each validator URL. A response counts only when its signer equals
+	//    that validator's ValidatorAddress and the signature recovers to it.
+	//    The returned set must reach two thirds of the configured validators,
+	//    rounded up. Fewer than that fails the round; the loop retries after
+	//    the interval. These signatures authorize the round off-chain.
+	//    QdayVerifier checks the trusted aggregator's signature over verifyData.
 	validators, err := a.cfg.ValidatorEndpoints()
 	if err != nil {
 		return err
@@ -81,20 +97,41 @@ func (a *Aggregator) settleNextSyncedRange(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	need := validatorsign.Quorum(len(validators))
+	if len(confirmations) < need {
+		return fmt.Errorf("validator confirmations %d are below the 2/3 threshold %d", len(confirmations), need)
+	}
+	if len(confirmations) < len(validators) {
+		a.logger.Infof(
+			"accepted %d of %d validator confirmations, threshold %d",
+			len(confirmations), len(validators), need,
+		)
+	}
+	if a.aggregatorKey == nil {
+		return fmt.Errorf("aggregator key is not configured")
+	}
 
-	// 3. Pack signatures into the existing verifyBatchesTrustedAggregator proof
-	//    argument (bytes32[24]). At least (len(validators)+1)/2 signatures are
-	//    required. Word 0 is the signature count, then each signature uses four
-	//    words (signer, r, s, v).
-	proof, err := validatorsign.EncodeTrustedProof(confirmations, len(validators))
+	// 3. Read the 212-byte verifyData the rollup manager will hash inside
+	//    verifyBatchesTrustedAggregator, then sign it with the trusted aggregator
+	//    key. QdayVerifier checks that signature. Word 0 through the high 20
+	//    bytes of word 6 hold verifyData, word 7 is 1, then r, s, and v.
+	caller := common.HexToAddress(a.cfg.SenderAddress)
+	verifyData, err := a.etherman.GetQdayVerifyData(
+		ctx, caller, req.InitNumBatch, req.FinalNewBatch, req.NewLocalExitRoot, req.NewStateRoot,
+	)
+	if err != nil {
+		return fmt.Errorf("build qday verify data: %w", err)
+	}
+	proof, err := validatorsign.EncodeQdayProof(verifyData, a.aggregatorKey)
 	if err != nil {
 		return err
 	}
 
-	// 4. Build the existing contract call. beneficiary is SenderAddress.
-	//    initNumBatch is the current verified batch. finalNewBatch is the last
-	//    virtual batch in this round. stateRoot and localExitRoot come from that
-	//    last batch. accInputHash is only inside the signed digest, not a contract argument.
+	// 4. Call the existing verifyBatchesTrustedAggregator. beneficiary is
+	//    SenderAddress. initNumBatch is the current verified batch.
+	//    finalNewBatch is the last virtual batch in this round. stateRoot and
+	//    localExitRoot come from that last batch. The rollup manager reads the
+	//    accumulated input hashes itself and checks them against the proof.
 	beneficiary := common.HexToAddress(a.cfg.SenderAddress)
 	inputs := &ethmanTypes.FinalProofInputs{
 		FinalProof:       &prover.FinalProof{Proof: proof},
@@ -270,4 +307,47 @@ func (a *Aggregator) scanSettlementWindow(
 	}
 
 	return nil, common.Hash{}, settlementHashesEmpty, nil
+}
+
+// senderKey loads the local keystore whose address is SenderAddress.
+// That address sends verifyBatchesTrustedAggregator and signs the QdayVerifier proof.
+func senderKey(cfg Config) (*ecdsa.PrivateKey, error) {
+	want := common.HexToAddress(cfg.SenderAddress)
+	if want == (common.Address{}) {
+		return nil, fmt.Errorf("sender address is empty")
+	}
+
+	for _, signerCfg := range cfg.EthTxManager.PrivateKeys {
+		method := strings.TrimSpace(string(signerCfg.Method))
+		if method != "" && !strings.EqualFold(method, "local") {
+			continue
+		}
+		path := configString(signerCfg.Config, "path")
+		if path == "" {
+			continue
+		}
+		key, err := cdkcommon.NewKeyFromKeystore(types.KeystoreFileConfig{
+			Path:     path,
+			Password: configString(signerCfg.Config, "password"),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("load keystore %s: %w", path, err)
+		}
+		if key != nil && crypto.PubkeyToAddress(key.PublicKey) == want {
+			return key, nil
+		}
+	}
+
+	return nil, fmt.Errorf("no local keystore for sender %s", want.Hex())
+}
+
+func configString(fields map[string]any, key string) string {
+	for name, value := range fields {
+		if strings.EqualFold(name, key) {
+			text, _ := value.(string)
+			return text
+		}
+	}
+
+	return ""
 }
